@@ -1,0 +1,59 @@
+name: build-volc-client
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SDK_URL: https://p9-arcosite.byteimg.com/tos-cn-i-goo7wpa0wc/4fe6b7668a274b25b2568bc19a2e3bf8~tplv-goo7wpa0wc-raw.image
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download and extract VolcEngine RTC SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'client-volc'
+          New-Item -ItemType Directory -Force -Path "$root/sdk/include", "$root/sdk/lib/x64" | Out-Null
+          Invoke-WebRequest -Uri $env:SDK_URL -OutFile sdk.zip
+          Expand-Archive -Path sdk.zip -DestinationPath sdk-ext -Force
+          $inc = Get-ChildItem sdk-ext -Recurse -Directory -Filter include | Select-Object -First 1
+          if (-not $inc) { throw 'SDK include dir not found' }
+          $libx64 = Get-ChildItem sdk-ext -Recurse -Directory -Filter x64 | Where-Object { $_.FullName -match 'lib' } | Select-Object -First 1
+          if (-not $libx64) { throw 'SDK lib/x64 dir not found' }
+          Copy-Item "$($inc.FullName)/*" "$root/sdk/include" -Recurse -Force
+          Copy-Item "$($libx64.FullName)/VolcEngineRTC.lib" "$root/sdk/lib/x64/" -Force
+          Get-ChildItem "$root/sdk/lib/x64" | Format-Table Name
+
+      - name: Initialize MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build slyun_volc.exe
+        shell: cmd
+        working-directory: client-volc
+        run: build.bat
+
+      - name: Verify exe and print SHA256
+        shell: pwsh
+        run: |
+          Get-Item client-volc/build/slyun_volc.exe | Format-List Name,Length,LastWriteTime
+          (Get-FileHash client-volc/build/slyun_volc.exe -Algorithm SHA256).Hash.ToLower()
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: slyun-volc-client v1.0.0
+          files: client-volc/build/slyun_volc.exe
+          overwrite_files: true

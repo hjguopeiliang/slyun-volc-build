@@ -1,0 +1,6 @@
+build/
+sdk.zip
+sdk-ext/
+*.exe
+*.lib
+*.dll
