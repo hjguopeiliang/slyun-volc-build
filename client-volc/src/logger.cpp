@@ -18,6 +18,7 @@ namespace {
     std::wstring g_logPath;
     std::deque<json> g_pending;
     std::deque<std::string> g_recent;
+    std::deque<json> g_recentItems;
     const size_t MAX_PENDING = 500;
     const size_t MAX_RECENT = 300;
 
@@ -98,6 +99,8 @@ namespace {
         if (g_pending.size() > MAX_PENDING) g_pending.pop_front();
         g_recent.push_back(line);
         if (g_recent.size() > MAX_RECENT) g_recent.pop_front();
+        g_recentItems.push_back(item);
+        if (g_recentItems.size() > MAX_RECENT) g_recentItems.pop_front();
     }
 
 }  // namespace
@@ -172,6 +175,23 @@ std::vector<std::string> RecentLines(size_t max) {
         out.push_back(g_recent[i]);
     }
     return out;
+}
+
+std::string RecentItemsJson(size_t max) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    json arr = json::array();
+    if (g_recentItems.empty()) return arr.dump();
+    size_t start = g_recentItems.size() > max ? g_recentItems.size() - max : 0;
+    for (size_t i = start; i < g_recentItems.size(); ++i) {
+        arr.push_back(g_recentItems[i]);
+    }
+    return arr.dump();
+}
+
+void ClearRecent() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_recent.clear();
+    g_recentItems.clear();
 }
 
 }  // namespace logger

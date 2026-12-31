@@ -1,0 +1,162 @@
+#include "screenshot.h"
+
+#include <windows.h>
+#include <gdiplus.h>
+
+#include <vector>
+#include <memory>
+#include <stdexcept>
+
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "ole32.lib")
+
+namespace shot {
+namespace {
+
+ULONG_PTR g_gdipToken = 0;
+bool g_gdipStarted = false;
+
+struct MonitorInfo {
+    HMONITOR hmon;
+    RECT rc;
+    bool primary;
+};
+
+std::vector<MonitorInfo> EnumMonitors() {
+    std::vector<MonitorInfo> list;
+    EnumDisplayMonitors(nullptr, nullptr,
+        [](HMONITOR hmon, HDC, LPRECT, LPARAM lp) -> BOOL {
+            MONITORINFO mi;
+            ZeroMemory(&mi, sizeof(mi));
+            mi.cbSize = sizeof(mi);
+            if (!GetMonitorInfoW(hmon, &mi)) return TRUE;
+            MonitorInfo m;
+            m.hmon = hmon;
+            m.rc = mi.rcMonitor;
+            m.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            reinterpret_cast<std::vector<MonitorInfo>*>(lp)->push_back(m);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&list));
+    return list;
+}
+
+// 从 IStream 读取全部字节
+bool StreamToBytes(IStream* stream, std::string& out) {
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    if (FAILED(stream->Seek(zero, STREAM_SEEK_SET, nullptr))) return false;
+    out.clear();
+    char buf[4096];
+    ULONG read = 0;
+    while (stream->Read(buf, sizeof(buf), &read) == S_OK && read > 0) {
+        out.append(buf, read);
+    }
+    return !out.empty();
+}
+
+}  // namespace
+
+void Startup() {
+    if (g_gdipStarted) return;
+    Gdiplus::GdiplusStartupInput input;
+    if (Gdiplus::GdiplusStartup(&g_gdipToken, &input, nullptr) == Gdiplus::Ok) {
+        g_gdipStarted = true;
+    }
+}
+
+void Shutdown() {
+    if (g_gdipStarted) {
+        Gdiplus::GdiplusShutdown(g_gdipToken);
+        g_gdipStarted = false;
+        g_gdipToken = 0;
+    }
+}
+
+Result Capture(int displayIndex) {
+    Result res;
+    if (!g_gdipStarted) {
+        res.error = "GDI+ 未初始化";
+        return res;
+    }
+
+    auto monitors = EnumMonitors();
+    if (monitors.empty()) {
+        res.error = "未枚举到显示器";
+        return res;
+    }
+
+    // 选择目标显示器：优先按序号；序号越界回退主屏，再回退第一个
+    const MonitorInfo* target = nullptr;
+    if (displayIndex >= 0 && displayIndex < (int)monitors.size()) {
+        target = &monitors[displayIndex];
+    }
+    if (!target) {
+        for (const auto& m : monitors) {
+            if (m.primary) { target = &m; break; }
+        }
+    }
+    if (!target) target = &monitors[0];
+
+    const RECT& rc = target->rc;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) {
+        res.error = "显示器尺寸无效";
+        return res;
+    }
+
+    HDC hdc = GetDCExW(target->hmon, nullptr, DCX_WINDOW | DCX_CACHE);
+    if (!hdc) {
+        res.error = "获取显示器 DC 失败";
+        return res;
+    }
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
+    BitBlt(mem, 0, 0, w, h, hdc, rc.left, rc.top, SRCCOPY | CAPTUREBLT);
+
+    std::unique_ptr<Gdiplus::Bitmap> img(Gdiplus::Bitmap::FromHBITMAP(bmp, nullptr));
+
+    std::string jpeg;
+    bool encoded = false;
+    if (img && img->GetLastStatus() == Gdiplus::Ok) {
+        IStream* stream = nullptr;
+        if (CreateStreamOnHGlobal(nullptr, TRUE, &stream) == S_OK) {
+            CLSID jpegClsid;
+            if (CLSIDFromString(L"image/jpeg", &jpegClsid) == S_OK) {
+                Gdiplus::EncoderParameters params;
+                params.Count = 1;
+                params.Parameter[0].Guid = Gdiplus::EncoderQuality;
+                params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
+                params.Parameter[0].NumberOfValues = 1;
+                ULONG quality = 80;
+                params.Parameter[0].Value = &quality;
+
+                if (img->Save(stream, &jpegClsid, &params) == Gdiplus::Ok) {
+                    encoded = StreamToBytes(stream, jpeg);
+                }
+            }
+            stream->Release();
+        }
+    }
+
+    SelectObject(mem, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC((HWND)target->hmon, hdc);
+
+    if (!encoded) {
+        res.error = "截图编码 JPEG 失败";
+        return res;
+    }
+
+    res.ok = true;
+    res.jpeg = std::move(jpeg);
+    res.width = w;
+    res.height = h;
+    return res;
+}
+
+}  // namespace shot

@@ -13,9 +13,11 @@ struct RuntimeStatus {
     bool autostart = false;         //是否已写入开机自启
     volc::State trtcState = volc::S_IDLE;
     std::string lastHeartbeat;      //最近一次心跳结果描述
+    long long lastHeartbeatTime = 0;
     std::string lastError;          //最近一次 RTC / 业务错误描述
     std::string serverUrl;
     std::string deviceId;
+    std::string machineCode;
 };
 
 /** 当前运行状态快照（线程安全） */

@@ -23,6 +23,7 @@ add_executable(slyun_volc WIN32
     src/app_config.cpp
     src/autostart.cpp
     src/volc_bridge.cpp
+    src/screenshot.cpp
 )
 
 target_link_libraries(slyun_volc
@@ -35,6 +36,7 @@ target_link_libraries(slyun_volc
     iphlpapi
     psapi
     bcrypt
+    gdiplus
 )
 
 if(MSVC)

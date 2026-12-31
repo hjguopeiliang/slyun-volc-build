@@ -4,6 +4,8 @@
 #include "bytertc_engine.h"
 #include "bytertc_room.h"
 
+#include <vector>
+
 namespace volc {
 
 namespace {
@@ -187,23 +189,31 @@ bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConf
         return false;
     }
 
-    bytertc::ScreenCaptureSourceInfo chosen;
-    bool found = false;
+    // 枚举所有显示器源，按后台下发的 display_index 选屏；越界回退主屏，再回退第一个
+    std::vector<bytertc::ScreenCaptureSourceInfo> screens;
     int count = sourceList->getCount();
     for (int i = 0; i < count; ++i) {
         bytertc::ScreenCaptureSourceInfo info = sourceList->getSourceInfo(i);
-        if (info.type == bytertc::kScreenCaptureSourceTypeScreen) {
-            chosen = info;
-            found = true;
-            if (info.primary_monitor) break;
-        }
+        if (info.type == bytertc::kScreenCaptureSourceTypeScreen) screens.push_back(info);
     }
     sourceList->release();
-    if (!found) {
+    if (screens.empty()) {
         setError("未找到可共享的屏幕");
         runStop();
         return false;
     }
+
+    int chosenIdx = cap.display_index;
+    if (chosenIdx < 0 || chosenIdx >= (int)screens.size()) {
+        chosenIdx = 0;
+        for (size_t i = 0; i < screens.size(); ++i) {
+            if (screens[i].primary_monitor) { chosenIdx = (int)i; break; }
+        }
+    }
+    bytertc::ScreenCaptureSourceInfo chosen = screens[chosenIdx];
+    logger::Write(logger::INFO, "选择显示器 " + std::to_string(chosenIdx + 1) + "/" +
+                  std::to_string((int)screens.size()) +
+                  (chosen.primary_monitor ? "（主屏）" : ""), "volc");
 
     bytertc::ScreenCaptureParameters captureParams;
     captureParams.capture_mouse_cursor = bytertc::kMouseCursorCaptureStateOn;

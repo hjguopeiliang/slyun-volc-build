@@ -30,4 +30,10 @@ size_t PendingCount();
 /** 最近已格式化日志行的内存快照（线程安全，供调试界面展示，不读磁盘） */
 std::vector<std::string> RecentLines(size_t max);
 
+/** 最近结构化日志条目的 JSON 数组（ts/level/cat/msg/req），供调试页彩色标签渲染 */
+std::string RecentItemsJson(size_t max);
+
+/** 清空内存中的近期日志（调试页“清空显示”），不影响磁盘日志与待上报队列 */
+void ClearRecent();
+
 }  // namespace logger

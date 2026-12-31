@@ -6,6 +6,7 @@
 #include "autostart.h"
 #include "volc_bridge.h"
 #include "webserver.h"
+#include "screenshot.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -39,6 +40,7 @@ HANDLE g_stopEvent = nullptr;
 std::mutex g_stateMtx;
 app::RuntimeStatus g_status;
 std::string g_lastHbMsg;
+long long g_lastHbTime = 0;
 std::thread g_worker;
 
 // GUI 动作异步队列：界面线程只入队，实际 HTTP/业务由工作线程执行，避免界面卡死
@@ -103,6 +105,33 @@ std::string HexOf(const BYTE* data, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         snprintf(hex, sizeof(hex), "%02x", data[i]);
         out += hex;
+    }
+    return out;
+}
+
+std::string Base64Encode(const std::string& in) {
+    static const char* kTable =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    size_t i = 0;
+    for (; i + 3 <= in.size(); i += 3) {
+        unsigned v = ((unsigned char)in[i] << 16) |
+                     ((unsigned char)in[i + 1] << 8) |
+                     (unsigned char)in[i + 2];
+        out += kTable[(v >> 18) & 63];
+        out += kTable[(v >> 12) & 63];
+        out += kTable[(v >> 6) & 63];
+        out += kTable[v & 63];
+    }
+    size_t rem = in.size() - i;
+    if (rem > 0) {
+        unsigned v = ((unsigned char)in[i] << 16) |
+                     (rem > 1 ? ((unsigned char)in[i + 1] << 8) : 0);
+        out += kTable[(v >> 18) & 63];
+        out += kTable[(v >> 12) & 63];
+        out += rem > 1 ? kTable[(v >> 6) & 63] : '=';
+        out += '=';
     }
     return out;
 }
@@ -329,6 +358,7 @@ bool Heartbeat(appcfg::State& st, volc::Bridge& bridge) {
     }
 
     g_lastHbMsg = "心跳成功";
+    g_lastHbTime = (long long)time(nullptr);
 
     if (j.contains("command")) {
         st.settings.enabled = j["command"].value("enabled", true);
@@ -402,6 +432,59 @@ void UploadLogs(appcfg::State& st) {
     }
 }
 
+// 截图指令长轮询：拉取 commands.php，命中 screenshot 指令后截取指定显示器并上传
+void PollCommands(appcfg::State& st) {
+    if (st.device_id.empty() || st.token.empty()) return;
+
+    json body;
+    body["device_id"] = st.device_id;
+    body["token"] = st.token;
+    body["wait"] = 10;
+    auto r = http::PostJson(appcfg::BuildUrl(st.server_base_url, "api/commands.php"), body.dump());
+
+    json j;
+    bool parsed = false;
+    try { j = json::parse(r.body); parsed = true; } catch (...) {}
+    int code = parsed ? j.value("code", -1) : -1;
+    if (!r.ok || code != 0) {
+        logger::Write(logger::WARN, "指令通道异常: " + (parsed ? j.value("message", "") : r.error), "hb");
+        return;
+    }
+    if (!j.contains("command") || j["command"].is_null()) return;
+
+    const json& cmd = j["command"];
+    if (cmd.value("type", "") != "screenshot") return;
+    std::string rid = cmd.value("request_id", "");
+    logger::Write(logger::INFO, "收到截图指令 request_id=" + rid, "upload");
+
+    auto shot = shot::Capture(st.settings.capture.display_index);
+    if (!shot.ok) {
+        logger::Write(logger::LEVEL_ERROR, "截图失败: " + shot.error, "upload");
+        return;
+    }
+
+    json up;
+    up["device_id"] = st.device_id;
+    up["token"] = st.token;
+    up["request_id"] = rid;
+    up["mime"] = "image/jpeg";
+    up["width"] = shot.width;
+    up["height"] = shot.height;
+    up["captured_at"] = (long long)time(nullptr);
+    up["image_base64"] = Base64Encode(shot.jpeg);
+
+    auto ur = http::PostJson(appcfg::BuildUrl(st.server_base_url, "api/screenshot_upload.php"), up.dump());
+    json uj;
+    bool uparsed = false;
+    try { uj = json::parse(ur.body); uparsed = true; } catch (...) {}
+    if (ur.ok && (!uparsed || uj.value("code", -1) == 0)) {
+        logger::Write(logger::INFO, "截图上传成功（" + std::to_string(shot.width) + "×" +
+                      std::to_string(shot.height) + "）", "upload");
+    } else {
+        logger::Write(logger::WARN, "截图上传失败: " + (uparsed ? uj.value("message", "") : ur.error), "upload");
+    }
+}
+
 void UpdateStatus() {
     std::lock_guard<std::mutex> lk(g_stateMtx);
     g_status.registered = !g_state.device_id.empty();
@@ -412,7 +495,9 @@ void UpdateStatus() {
     g_status.lastError = g_bridge ? g_bridge->lastError() : "";
     g_status.serverUrl = g_state.server_base_url;
     g_status.deviceId = g_state.device_id;
+    g_status.machineCode = g_state.machine_code;
     g_status.lastHeartbeat = g_lastHbMsg;
+    g_status.lastHeartbeatTime = g_lastHbTime;
 }
 
 // 工作线程消费 GUI 入队的动作（HTTP/注册/下载/自启均在此线程执行，且不持状态锁跨 IO）
@@ -478,6 +563,7 @@ void WorkerMain() {
     MakeDir(g_paths.runtimeDir);
     MakeDir(g_paths.logDir);
     logger::Init(g_paths.logDir);
+    shot::Startup();
 
     appcfg::State st;
     if (!st.Load(g_paths.stateFile)) {
@@ -517,6 +603,7 @@ void WorkerMain() {
             if (st.device_id.empty()) ok = RegisterIfNeeded(st);
             if (ok) ok = EnsureDependency(st);
             if (ok) ok = Heartbeat(st, *g_bridge);
+            if (ok) PollCommands(st);
 
             {
                 std::lock_guard<std::mutex> lk(g_stateMtx);
@@ -542,6 +629,7 @@ void WorkerMain() {
     }
 
     if (g_bridge) g_bridge->Stop();
+    shot::Shutdown();
     logger::Write(logger::INFO, "客户端退出", "app");
 }
 
