@@ -47,6 +47,7 @@ std::string StatusJson() {
     j["autostart"]     = st.autostart;
     j["trtcState"]     = StateName(st.trtcState);
     j["lastHeartbeat"] = st.lastHeartbeat;
+    j["lastError"]     = st.lastError;
     j["serverUrl"]     = st.serverUrl;
     j["deviceId"]      = st.deviceId;
     return j.dump();
@@ -136,26 +137,28 @@ std::string HtmlPage() {
 <style>
   :root{
     --bg:#f1f5f9; --card:#ffffff; --line:#e2e8f0; --title:#0f172a;
-    --text:#334155; --muted:#64748b; --accent:#2563eb; --ok:#16a34a; --warn:#d97706;
+    --text:#334155; --muted:#64748b; --accent:#2563eb; --ok:#16a34a; --warn:#d97706; --err:#dc2626;
   }
   *{box-sizing:border-box}
+  html,body{height:100%}
   body{margin:0;background:var(--bg);color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;}
-  .top{display:flex;align-items:center;gap:12px;padding:16px 24px;background:var(--card);
+  .top{display:flex;align-items:center;gap:12px;padding:14px 22px;background:var(--card);
     border-bottom:1px solid var(--line);}
-  .top h1{font-size:17px;margin:0;color:var(--title)}
+  .top h1{font-size:16px;margin:0;color:var(--title)}
   .badge{font-size:12px;padding:3px 10px;border-radius:999px;background:#ecfdf5;color:var(--ok)}
-  .badge.off{background:#fef2f2;color:#dc2626}
+  .badge.off{background:#fef2f2;color:var(--err)}
   .hint{margin-left:auto;font-size:12px;color:var(--muted)}
-  .wrap{max-width:1080px;margin:0 auto;padding:20px 24px 32px}
-  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  @media(max-width:760px){.grid{grid-template-columns:1fr}}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
-  .card h2{font-size:14px;margin:0 0 12px;color:var(--title)}
+  .layout{display:flex;gap:16px;padding:16px 22px;align-items:stretch;height:calc(100% - 59px);}
+  .left{width:360px;flex:0 0 360px;display:flex;flex-direction:column;gap:14px;overflow-y:auto;}
+  .right{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;
+    background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--title)}
   .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .status{font-size:13px;color:var(--text)}
-  .status b{color:var(--title)}
   .sub{font-size:12px;color:var(--muted);margin-top:6px;word-break:break-all}
+  .err{font-size:12px;color:var(--err);margin-top:6px;word-break:break-all;min-height:0}
   button{font:inherit;font-size:13px;padding:8px 14px;border-radius:9px;border:1px solid var(--line);
     background:#f8fafc;color:var(--title);cursor:pointer;transition:background .15s}
   button:hover{background:#eef2f7}
@@ -164,13 +167,17 @@ std::string HtmlPage() {
   input{font:inherit;font-size:13px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;
     background:#fff;color:var(--title);min-width:0;flex:1}
   input:focus{outline:none;border-color:var(--accent)}
-  .logcard{margin-top:16px}
   .loghead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-  .loghead h2{font-size:14px;margin:0;color:var(--title)}
-  .logbox{background:#0f172a;color:#e2e8f0;border-radius:12px;padding:14px;
+  .loghead h2{font-size:13px;margin:0;color:var(--title)}
+  .logcount{font-size:12px;color:var(--muted)}
+  .logbox{flex:1;min-height:0;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:14px;
     font-family:ui-monospace,SFMono-Consolas,Consolas,monospace;font-size:12px;line-height:1.7;
-    height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
-  .logbox .t{color:#64748b}
+    overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+  @media(max-width:860px){
+    .layout{flex-direction:column;height:auto}
+    .left{width:100%;flex:none}
+    .right{min-height:320px}
+  }
 </style>
 </head>
 <body>
@@ -179,8 +186,8 @@ std::string HtmlPage() {
     <span id="badge" class="badge">已连接</span>
     <span class="hint">本机回环调试服务 · 127.0.0.1:5870</span>
   </div>
-  <div class="wrap">
-    <div class="grid">
+  <div class="layout">
+    <div class="left">
       <div class="card">
         <h2>开机自启</h2>
         <div class="row">
@@ -204,6 +211,7 @@ std::string HtmlPage() {
           <button id="hbBtn" class="primary">立即心跳</button>
         </div>
         <div class="sub" id="trtc">推流状态：—</div>
+        <div class="err" id="err"></div>
       </div>
       <div class="card">
         <h2>服务器配置</h2>
@@ -212,7 +220,7 @@ std::string HtmlPage() {
           <button id="svBtn" class="primary">保存地址</button>
         </div>
       </div>
-      <div class="card" style="grid-column:1/-1">
+      <div class="card">
         <h2>依赖下载</h2>
         <div class="row">
           <span class="status" id="dep">—</span>
@@ -221,26 +229,31 @@ std::string HtmlPage() {
       </div>
     </div>
 
-    <div class="card logcard">
-      <div class="loghead"><h2>运行日志</h2></div>
+    <div class="right">
+      <div class="loghead">
+        <h2>运行日志</h2>
+        <span class="logcount" id="logcount"></span>
+      </div>
       <div class="logbox" id="logs"></div>
     </div>
   </div>
 <script>
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-  const TRTC={idle:'空闲',connecting:'连接中',online:'推流中',error:'异常'};
+  const STATE={idle:'空闲',connecting:'连接中',online:'推流中',error:'异常'};
   async function refresh(){
     try{
       const [sr,lr]=await Promise.all([fetch('/api/status'),fetch('/api/logs')]);
       const s=await sr.json(), l=await lr.json();
       document.getElementById('badge').className='badge';
-      document.getElementById('auto').innerHTML=(s.autostart?'已开启':'未开启');
-      document.getElementById('reg').innerHTML=(s.registered?'已注册':'未注册');
+      document.getElementById('auto').textContent=s.autostart?'已开启':'未开启';
+      document.getElementById('reg').textContent=s.registered?'已注册':'未注册';
       document.getElementById('devId').textContent=s.deviceId?('设备 ID：'+s.deviceId):'尚未注册';
-      document.getElementById('hb').innerHTML=esc(s.lastHeartbeat||'—');
-      document.getElementById('trtc').textContent='推流状态：'+(TRTC[s.trtcState]||s.trtcState);
+      document.getElementById('hb').textContent=s.lastHeartbeat||'—';
+      document.getElementById('trtc').textContent='推流状态：'+(STATE[s.trtcState]||s.trtcState);
+      document.getElementById('err').textContent=s.lastError?('错误：'+s.lastError):'';
       document.getElementById('dep').innerHTML=s.depReady?('已就绪 v'+esc(s.depVersion)):'未就绪';
       if(!document.getElementById('serverUrl').value) document.getElementById('serverUrl').value=s.serverUrl||'';
+      document.getElementById('logcount').textContent=l.length+' 条';
       const box=document.getElementById('logs');
       const atBottom=box.scrollTop+box.clientHeight>=box.scrollHeight-20;
       box.textContent=l.join('\n');
@@ -261,7 +274,7 @@ std::string HtmlPage() {
   document.getElementById('depBtn').onclick=()=>act('download');
   document.getElementById('svBtn').onclick=()=>act('setserver',{serverUrl:document.getElementById('serverUrl').value.trim()});
   refresh();
-  setInterval(refresh,2000);
+  setInterval(refresh,1500);
 </script>
 </body>
 </html>

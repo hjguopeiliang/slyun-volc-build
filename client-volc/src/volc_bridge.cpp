@@ -203,6 +203,8 @@ bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConf
 
     bytertc::ScreenCaptureParameters captureParams;
     captureParams.capture_mouse_cursor = bytertc::kMouseCursorCaptureStateOn;
+    // 关闭共享屏幕上的高亮/录制边框（SDK 默认 enable_highlight=true）
+    captureParams.highlight_config.enable_highlight = false;
     int capRet = engine_->startScreenVideoCapture(chosen, captureParams);
     if (capRet != 0) {
         setError("开启屏幕采集失败 code=" + std::to_string(capRet));

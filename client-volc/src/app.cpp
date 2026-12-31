@@ -409,6 +409,7 @@ void UpdateStatus() {
     g_status.depVersion = g_state.dep_version_installed;
     g_status.autostart = autostart::IsRegistered();
     g_status.trtcState = g_bridge ? g_bridge->state() : volc::S_IDLE;
+    g_status.lastError = g_bridge ? g_bridge->lastError() : "";
     g_status.serverUrl = g_state.server_base_url;
     g_status.deviceId = g_state.device_id;
     g_status.lastHeartbeat = g_lastHbMsg;
