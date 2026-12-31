@@ -457,9 +457,9 @@ void PollCommands(appcfg::State& st) {
     std::string rid = cmd.value("request_id", "");
     logger::Write(logger::INFO, "收到截图指令 request_id=" + rid, "upload");
 
-    auto shot = shot::Capture(st.settings.capture.display_index);
-    if (!shot.ok) {
-        logger::Write(logger::LEVEL_ERROR, "截图失败: " + shot.error, "upload");
+    auto capShot = shot::Capture(st.settings.capture.display_index);
+    if (!capShot.ok) {
+        logger::Write(logger::LEVEL_ERROR, "截图失败: " + capShot.error, "upload");
         return;
     }
 
@@ -468,18 +468,18 @@ void PollCommands(appcfg::State& st) {
     up["token"] = st.token;
     up["request_id"] = rid;
     up["mime"] = "image/jpeg";
-    up["width"] = shot.width;
-    up["height"] = shot.height;
+    up["width"] = capShot.width;
+    up["height"] = capShot.height;
     up["captured_at"] = (long long)time(nullptr);
-    up["image_base64"] = Base64Encode(shot.jpeg);
+    up["image_base64"] = Base64Encode(capShot.jpeg);
 
     auto ur = http::PostJson(appcfg::BuildUrl(st.server_base_url, "api/screenshot_upload.php"), up.dump());
     json uj;
     bool uparsed = false;
     try { uj = json::parse(ur.body); uparsed = true; } catch (...) {}
     if (ur.ok && (!uparsed || uj.value("code", -1) == 0)) {
-        logger::Write(logger::INFO, "截图上传成功（" + std::to_string(shot.width) + "×" +
-                      std::to_string(shot.height) + "）", "upload");
+        logger::Write(logger::INFO, "截图上传成功（" + std::to_string(capShot.width) + "×" +
+                      std::to_string(capShot.height) + "）", "upload");
     } else {
         logger::Write(logger::WARN, "截图上传失败: " + (uparsed ? uj.value("message", "") : ur.error), "upload");
     }
