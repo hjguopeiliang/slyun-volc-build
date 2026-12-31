@@ -65,7 +65,7 @@ void Bridge::SetRuntimeDir(const std::wstring& dir) {
 
 void Bridge::setState(State s, const std::string& msg) {
     {
-        std::lock_guard<std::mutex> lk(mtx_);
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
         state_ = s;
         if (!msg.empty()) lastError_ = msg;
     }
@@ -74,7 +74,7 @@ void Bridge::setState(State s, const std::string& msg) {
 
 void Bridge::setError(const std::string& msg) {
     {
-        std::lock_guard<std::mutex> lk(mtx_);
+        std::lock_guard<std::recursive_mutex> lk(mtx_);
         state_ = S_ERROR;
         lastError_ = msg;
     }
@@ -115,7 +115,7 @@ bool Bridge::ResolveSdk() {
 }
 
 bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConfig& cap) {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
     // 先销毁上一轮可能残留的引擎/房间，保证重试从干净状态开始
     runStop();
     pendingCred_ = cred;
@@ -229,12 +229,12 @@ bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConf
 }
 
 void Bridge::Stop() {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
     runStop();
 }
 
 void Bridge::teardown() {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
     runStop();
 }
 
@@ -259,12 +259,12 @@ void Bridge::runStop() {
 }
 
 State Bridge::state() const {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
     return state_;
 }
 
 std::string Bridge::lastError() const {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::recursive_mutex> lk(mtx_);
     return lastError_;
 }
 
