@@ -6,6 +6,16 @@
 
 namespace volc {
 
+namespace {
+std::string WideToUtf8(const std::wstring& w) {
+    if (w.empty()) return "";
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(len, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], len, nullptr, nullptr);
+    return s;
+}
+}
+
 // 引擎回调：只关注错误与告警
 class EngineHandler : public bytertc::IRTCEngineEventHandler {
 public:
@@ -71,19 +81,35 @@ void Bridge::setError(const std::string& msg) {
 
 void Bridge::PreloadDlls() {
     if (runtimeDir_.empty()) return;
-    // 静态导入的强制 DLL（其余扩展 DLL 由 SDK 运行时按需加载）
+    // 静态强制加载的 DLL：openh264-4 / RTCFFmpeg；主库 VolcEngineRTC 在此一并 LoadLibrary，
+    // 不再静态链接导入库（否则 exe 启动即被加载器拦截，无法先下载缺失依赖）。
     static const wchar_t* kForced[] = {
         L"openh264-4.dll",
         L"RTCFFmpeg.dll",
+        L"VolcEngineRTC.dll"
     };
     SetDllDirectoryW(runtimeDir_.c_str());
     for (const wchar_t* name : kForced) {
         std::wstring full = runtimeDir_ + L"\\" + name;
         HMODULE h = LoadLibraryW(full.c_str());
         if (!h) {
-            logger::Write(logger::WARN, "预加载运行时 DLL 失败: " + std::string("(see log)"), "volc");
+            logger::Write(logger::WARN, "预加载运行时 DLL 失败: " + WideToUtf8(name) + " err=" + std::to_string(GetLastError()), "volc");
+            continue;
         }
+        if (std::wstring(name) == L"VolcEngineRTC.dll") sdkModule_ = h;
     }
+    if (sdkModule_) ResolveSdk();
+}
+
+bool Bridge::ResolveSdk() {
+    if (!sdkModule_) return false;
+    // 火山 Windows SDK 导出为 MSVC 修饰名的 C++ 静态工厂，仅这两个符号需动态解析；
+    // 其余引擎/房间方法均通过返回对象的虚表间接调用，不产生链接期导入。
+    createEngineFn_ = GetProcAddress(sdkModule_,
+        "?createRTCEngine@IRTCEngine@bytertc@@SAPEAV12@AEBUEngineConfig@2@PEAVIRTCEngineEventHandler@2@@Z");
+    destroyEngineFn_ = GetProcAddress(sdkModule_,
+        "?destroyRTCEngine@IRTCEngine@bytertc@@SAXXZ");
+    return createEngineFn_ != nullptr && destroyEngineFn_ != nullptr;
 }
 
 bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConfig& cap) {
@@ -100,11 +126,17 @@ bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConf
 
     PreloadDlls();
 
+    if (!sdkModule_ || !createEngineFn_ || !destroyEngineFn_) {
+        setError("火山运行时 SDK 未就绪（VolcEngineRTC.dll 缺失或符号解析失败），等待重新下载");
+        return false;
+    }
+
     // 1. 创建引擎
     engineHandler_ = new EngineHandler(this);
     bytertc::EngineConfig engineConfig;
     engineConfig.app_id = cred.app_id.c_str();
-    engine_ = bytertc::IRTCEngine::createRTCEngine(engineConfig, engineHandler_);
+    auto createEngineFn = reinterpret_cast<bytertc::IRTCEngine* (*)(const bytertc::EngineConfig&, bytertc::IRTCEngineEventHandler*)>(createEngineFn_);
+    engine_ = createEngineFn(engineConfig, engineHandler_);
     if (!engine_) {
         setError("创建 RTC 引擎失败");
         runStop();
@@ -203,7 +235,9 @@ void Bridge::runStop() {
     }
     if (engine_) {
         engine_->stopScreenVideoCapture();
-        bytertc::IRTCEngine::destroyRTCEngine();
+        if (destroyEngineFn_) {
+            reinterpret_cast<void(*)()>(destroyEngineFn_)();
+        }
         engine_ = nullptr;
     }
     delete engineHandler_;

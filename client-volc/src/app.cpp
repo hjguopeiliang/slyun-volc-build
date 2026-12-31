@@ -71,6 +71,24 @@ bool DirExists(const std::wstring& p) {
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool FileExists(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// 火山运行时强制 DLL（主库 + 两个静态强制依赖），缺任一即视为依赖未就绪
+bool RuntimeDllsReady(const std::wstring& dir) {
+    static const wchar_t* kDlls[] = {
+        L"VolcEngineRTC.dll",
+        L"openh264-4.dll",
+        L"RTCFFmpeg.dll"
+    };
+    for (const wchar_t* n : kDlls) {
+        if (!FileExists(dir + L"\\" + n)) return false;
+    }
+    return true;
+}
+
 bool WriteBinaryFile(const std::wstring& path, const std::string& data) {
     std::ofstream f(path.c_str(), std::ios::binary);
     if (!f) return false;
@@ -136,12 +154,12 @@ bool ExtractZip(const std::wstring& zip, const std::wstring& dir) {
     // Win10+ 自带 bsdtar，优先使用；失败再走 PowerShell
     std::wstring tar = L"tar -xf \"" + zip + L"\" -C \"" + dir + L"\"";
     RunHidden(tar);
-    if (DirExists(dir)) return true;
+    if (RuntimeDllsReady(dir)) return true;
 
     std::wstring ps = L"powershell -NoProfile -Command \"Expand-Archive -Force -LiteralPath '"
                     + zip + L"' -DestinationPath '" + dir + L"'\"";
     RunHidden(ps);
-    return DirExists(dir);
+    return RuntimeDllsReady(dir);
 }
 
 // ---- CPU 占用采样 ----
@@ -201,7 +219,7 @@ bool RegisterIfNeeded(appcfg::State& st) {
 }
 
 bool EnsureDependency(appcfg::State& st) {
-    auto mr = http::Get(appcfg::BuildUrl(st.server_base_url, "api/dep_manifest.php"));
+    auto mr = http::Get(appcfg::BuildUrl(st.server_base_url, "api/dep_manifest.php?channel=volc"));
     if (!mr.ok) {
         logger::Write(logger::WARN, "依赖清单获取失败: " + mr.error, "dep");
         return false;
@@ -218,12 +236,19 @@ bool EnsureDependency(appcfg::State& st) {
 
     if (version.empty()) return true;  // 服务端未配置运行时包
 
-    if (version == st.dep_version_installed && DirExists(g_paths.runtimeDir)) {
+    // 版本一致且强制 DLL 齐全，视为依赖就绪，不再重复下载
+    if (version == st.dep_version_installed && RuntimeDllsReady(g_paths.runtimeDir)) {
         return true;
     }
 
     logger::Write(logger::INFO, "开始下载依赖包 v" + version, "dep");
-    auto dr = http::Get(appcfg::BuildUrl(st.server_base_url, st.settings.dep.url));
+    // 优先走渠道网关（服务端记录下载日志），网关失败再回退清单内 CDN 直链
+    std::string downloadUrl = "dep_download.php?channel=volc";
+    auto dr = http::Get(appcfg::BuildUrl(st.server_base_url, downloadUrl));
+    if (!dr.ok && !st.settings.dep.url.empty()) {
+        logger::Write(logger::WARN, "网关下载失败，回退 CDN 直链: " + dr.error, "dep");
+        dr = http::Get(appcfg::BuildUrl(st.server_base_url, st.settings.dep.url));
+    }
     if (!dr.ok) {
         logger::Write(logger::LEVEL_ERROR, "依赖包下载失败: " + dr.error, "dep");
         return false;

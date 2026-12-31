@@ -26,11 +26,11 @@ set INC=/Isdk\include /Isdk\include\rtc /Isrc\third_party
 
 cl /nologo /std:c++17 /O2 /MT /W3 /EHsc /DNOMINMAX %INC% %SRC% ^
    /Fe:build\slyun_volc.exe /Fo:build\ ^
-   /link sdk\lib\x64\VolcEngineRTC.lib wininet.lib ws2_32.lib advapi32.lib shell32.lib ole32.lib iphlpapi.lib psapi.lib bcrypt.lib
+   /link wininet.lib ws2_32.lib advapi32.lib shell32.lib ole32.lib iphlpapi.lib psapi.lib bcrypt.lib
 
 if errorlevel 1 (
     echo.
-    echo 编译失败：请检查火山 SDK 头文件与 VolcEngineRTC.lib 是否已放入 sdk\
+    echo 编译失败：请检查火山 SDK 头文件是否已放入 sdk\include\（SDK DLL 由运行时 LoadLibrary 动态加载，不链接导入库）
     exit /b 1
 )
 
