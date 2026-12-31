@@ -6,8 +6,6 @@
 
 namespace volc {
 
-namespace {
-
 // 引擎回调：只关注错误与告警
 class EngineHandler : public bytertc::IRTCEngineEventHandler {
 public:
@@ -42,8 +40,6 @@ public:
         }
     }
 };
-
-}  // namespace
 
 Bridge::Bridge() = default;
 

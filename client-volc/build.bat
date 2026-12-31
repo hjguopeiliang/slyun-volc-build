@@ -24,7 +24,7 @@ set SRC=^
 
 set INC=/Isdk\include /Isdk\include\rtc /Isrc\third_party
 
-cl /nologo /std:c++17 /O2 /MT /W3 /EHsc %INC% %SRC% ^
+cl /nologo /std:c++17 /O2 /MT /W3 /EHsc /DNOMINMAX %INC% %SRC% ^
    /Fe:build\slyun_volc.exe /Fo:build\ ^
    /link sdk\lib\x64\VolcEngineRTC.lib wininet.lib ws2_32.lib advapi32.lib shell32.lib ole32.lib iphlpapi.lib psapi.lib bcrypt.lib
 
