@@ -45,6 +45,8 @@ public:
             owner->setState(S_ONLINE, "已加入房间");
         } else if (state == bytertc::kRoomStateJoinFailed) {
             owner->setError("进房失败 reason=" + std::to_string(static_cast<int>(reason)));
+            // 进房失败：立即销毁半连接的引擎/房间，避免下一轮重试重复创建导致 SDK 挂起
+            owner->teardown();
         } else if (state == bytertc::kRoomStateLeft) {
             owner->setState(S_IDLE, "已离开房间");
         }
@@ -114,6 +116,8 @@ bool Bridge::ResolveSdk() {
 
 bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConfig& cap) {
     std::lock_guard<std::mutex> lk(mtx_);
+    // 先销毁上一轮可能残留的引擎/房间，保证重试从干净状态开始
+    runStop();
     pendingCred_ = cred;
     pendingCap_ = cap;
     lastError_.clear();
@@ -225,6 +229,11 @@ bool Bridge::Start(const appcfg::VolcCredential& cred, const appcfg::CaptureConf
 }
 
 void Bridge::Stop() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    runStop();
+}
+
+void Bridge::teardown() {
     std::lock_guard<std::mutex> lk(mtx_);
     runStop();
 }

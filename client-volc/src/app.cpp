@@ -513,16 +513,24 @@ void WorkerMain() {
         }
 
         bool ok = true;
-        if (st.device_id.empty()) ok = RegisterIfNeeded(st);
-        if (ok) ok = EnsureDependency(st);
-        if (ok) ok = Heartbeat(st, *g_bridge);
+        try {
+            if (st.device_id.empty()) ok = RegisterIfNeeded(st);
+            if (ok) ok = EnsureDependency(st);
+            if (ok) ok = Heartbeat(st, *g_bridge);
 
-        {
-            std::lock_guard<std::mutex> lk(g_stateMtx);
-            g_state = st;
+            {
+                std::lock_guard<std::mutex> lk(g_stateMtx);
+                g_state = st;
+            }
+            ManageSession(st, *g_bridge);
+            UploadLogs(st);
+        } catch (const std::exception& e) {
+            logger::Write(logger::LEVEL_ERROR, std::string("工作线程异常: ") + e.what(), "app");
+            ok = false;
+        } catch (...) {
+            logger::Write(logger::LEVEL_ERROR, "工作线程未知异常，继续保活", "app");
+            ok = false;
         }
-        ManageSession(st, *g_bridge);
-        UploadLogs(st);
 
         DrainActions();
         UpdateStatus();

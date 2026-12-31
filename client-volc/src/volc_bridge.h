@@ -54,6 +54,8 @@ public:
 private:
     void runStart();
     void runStop();
+    /** 回调线程安全的资源销毁（加锁后调用 runStop） */
+    void teardown();
     void setState(State s, const std::string& msg);
     void setError(const std::string& msg);
     void PreloadDlls();
@@ -73,7 +75,7 @@ private:
     State state_ = S_IDLE;
     std::string lastError_;
     std::function<void(State, const std::string&)> cb_;
-    mutable std::mutex mtx_;
+    mutable std::recursive_mutex mtx_;
 
     appcfg::VolcCredential pendingCred_;
     appcfg::CaptureConfig pendingCap_;

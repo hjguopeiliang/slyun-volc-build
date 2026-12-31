@@ -84,6 +84,12 @@ Result Request(const wchar_t* method, const std::wstring& url, const std::string
         return res;
     }
 
+    // 网络异常时避免工作线程被无限期阻塞，连接/发送/接收均设 15 秒超时
+    DWORD timeoutMs = 15000;
+    InternetSetOptionW(hSession, INTERNET_OPTION_CONNECT_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
+    InternetSetOptionW(hSession, INTERNET_OPTION_SEND_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
+    InternetSetOptionW(hSession, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeoutMs, sizeof(timeoutMs));
+
     HINTERNET hConnect = InternetConnectW(hSession, u.host.c_str(), (WORD)u.port,
         nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0);
     if (!hConnect) {
