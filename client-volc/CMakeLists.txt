@@ -37,6 +37,8 @@ target_link_libraries(slyun_volc
     psapi
     bcrypt
     gdiplus
+    gdi32
+    user32
 )
 
 if(MSVC)
