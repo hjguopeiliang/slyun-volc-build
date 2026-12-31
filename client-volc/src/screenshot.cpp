@@ -5,6 +5,8 @@
 
 #include <vector>
 #include <memory>
+#include <string>
+#include <cstring>
 #include <stdexcept>
 
 #pragma comment(lib, "gdiplus.lib")
@@ -43,6 +45,19 @@ std::vector<MonitorInfo> EnumMonitors() {
         },
         reinterpret_cast<LPARAM>(&list));
     return list;
+}
+
+// 按 MIME 类型查找编码器 CLSID（GDI+ 不能用 CLSIDFromString 解析 mime 字符串）
+bool FindEncoderClsid(const wchar_t* mime, CLSID& clsid) {
+    UINT num = 0, size = 0;
+    if (GetImageEncoders(&num, &size, nullptr) != Ok || num == 0 || size == 0) return false;
+    std::vector<BYTE> buf(size);
+    ImageCodecInfo* p = reinterpret_cast<ImageCodecInfo*>(buf.data());
+    if (GetImageEncoders(&num, &size, p) != Ok) return false;
+    for (UINT i = 0; i < num; ++i) {
+        if (wcscmp(p[i].MimeType, mime) == 0) { clsid = p[i].Clsid; return true; }
+    }
+    return false;
 }
 
 // 从 IStream 读取全部字节
@@ -123,13 +138,20 @@ Result Capture(int displayIndex) {
 
     std::unique_ptr<Gdiplus::Bitmap> img(Gdiplus::Bitmap::FromHBITMAP(bmp, nullptr));
 
-    std::string jpeg;
+    std::string out;
     bool encoded = false;
-    if (img && img->GetLastStatus() == Gdiplus::Ok) {
+    std::string encodeErr;
+    if (!img || img->GetLastStatus() != Gdiplus::Ok) {
+        encodeErr = "位图创建失败";
+    } else {
         IStream* stream = nullptr;
-        if (CreateStreamOnHGlobal(nullptr, TRUE, &stream) == S_OK) {
+        if (CreateStreamOnHGlobal(nullptr, TRUE, &stream) != S_OK) {
+            encodeErr = "内存流创建失败";
+        } else {
             CLSID jpegClsid;
-            if (CLSIDFromString(L"image/jpeg", &jpegClsid) == S_OK) {
+            if (!FindEncoderClsid(L"image/jpeg", jpegClsid)) {
+                encodeErr = "未找到 JPEG 编码器";
+            } else {
                 Gdiplus::EncoderParameters params;
                 params.Count = 1;
                 params.Parameter[0].Guid = EncoderQuality;
@@ -138,8 +160,12 @@ Result Capture(int displayIndex) {
                 ULONG quality = 80;
                 params.Parameter[0].Value = &quality;
 
-                if (img->Save(stream, &jpegClsid, &params) == Gdiplus::Ok) {
-                    encoded = StreamToBytes(stream, jpeg);
+                Status st = img->Save(stream, &jpegClsid, &params);
+                if (st == Ok) {
+                    encoded = StreamToBytes(stream, out);
+                    if (!encoded) encodeErr = "流内无图像数据";
+                } else {
+                    encodeErr = "Save 状态=" + std::to_string(static_cast<int>(st));
                 }
             }
             stream->Release();
@@ -152,12 +178,12 @@ Result Capture(int displayIndex) {
     ReleaseDC(nullptr, hdc);
 
     if (!encoded) {
-        res.error = "截图编码 JPEG 失败";
+        res.error = encodeErr.empty() ? "截图编码 JPEG 失败" : encodeErr;
         return res;
     }
 
     res.ok = true;
-    res.jpeg = std::move(jpeg);
+    res.jpeg = std::move(out);
     res.width = w;
     res.height = h;
     return res;
