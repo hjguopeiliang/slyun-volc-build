@@ -50,10 +50,10 @@ std::vector<MonitorInfo> EnumMonitors() {
 // 按 MIME 类型查找编码器 CLSID（GDI+ 不能用 CLSIDFromString 解析 mime 字符串）
 bool FindEncoderClsid(const wchar_t* mime, CLSID& clsid) {
     UINT num = 0, size = 0;
-    if (GetImageEncoders(&num, &size, nullptr) != Ok || num == 0 || size == 0) return false;
+    if (GetImageEncodersSize(&num, &size) != Ok || num == 0 || size == 0) return false;
     std::vector<BYTE> buf(size);
     ImageCodecInfo* p = reinterpret_cast<ImageCodecInfo*>(buf.data());
-    if (GetImageEncoders(&num, &size, p) != Ok) return false;
+    if (GetImageEncoders(num, size, p) != Ok) return false;
     for (UINT i = 0; i < num; ++i) {
         if (wcscmp(p[i].MimeType, mime) == 0) { clsid = p[i].Clsid; return true; }
     }
