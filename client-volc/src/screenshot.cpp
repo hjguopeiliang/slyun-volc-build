@@ -13,6 +13,8 @@
 namespace shot {
 namespace {
 
+using namespace Gdiplus;
+
 ULONG_PTR g_gdipToken = 0;
 bool g_gdipStarted = false;
 
@@ -106,9 +108,9 @@ Result Capture(int displayIndex) {
         return res;
     }
 
-    HDC hdc = GetDCExW(target->hmon, nullptr, DCX_WINDOW | DCX_CACHE);
+    HDC hdc = GetDC(nullptr);  // 整个虚拟屏幕 DC，BitBlt 按显示器绝对坐标取源
     if (!hdc) {
-        res.error = "获取显示器 DC 失败";
+        res.error = "获取屏幕 DC 失败";
         return res;
     }
 
@@ -128,8 +130,8 @@ Result Capture(int displayIndex) {
             if (CLSIDFromString(L"image/jpeg", &jpegClsid) == S_OK) {
                 Gdiplus::EncoderParameters params;
                 params.Count = 1;
-                params.Parameter[0].Guid = Gdiplus::EncoderQuality;
-                params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
+                params.Parameter[0].Guid = EncoderQuality;
+                params.Parameter[0].Type = EncoderParameterValueTypeLong;
                 params.Parameter[0].NumberOfValues = 1;
                 ULONG quality = 80;
                 params.Parameter[0].Value = &quality;
@@ -145,7 +147,7 @@ Result Capture(int displayIndex) {
     SelectObject(mem, oldBmp);
     DeleteObject(bmp);
     DeleteDC(mem);
-    ReleaseDC((HWND)target->hmon, hdc);
+    ReleaseDC(nullptr, hdc);
 
     if (!encoded) {
         res.error = "截图编码 JPEG 失败";
